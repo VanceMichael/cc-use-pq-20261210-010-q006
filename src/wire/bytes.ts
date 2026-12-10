@@ -151,6 +151,28 @@ export function crc32(bytes: Uint8Array): number {
   return (state ^ 0xffffffff) >>> 0;
 }
 
+export function toHex(bytes: Uint8Array): string {
+  let out = "";
+  for (const value of bytes) {
+    out += value.toString(16).padStart(2, "0");
+  }
+  return out;
+}
+
+export function fromHex(text: string, expectedLength?: number): Uint8Array {
+  if (!/^[0-9a-fA-F]*$/.test(text) || text.length % 2 !== 0) {
+    throw new FormatError("HEX", "哈希出处须为偶数长度的十六进制文本");
+  }
+  const bytes = new Uint8Array(text.length / 2);
+  for (let i = 0; i < bytes.length; i++) {
+    bytes[i] = Number.parseInt(text.slice(i * 2, i * 2 + 2), 16);
+  }
+  if (expectedLength !== undefined && bytes.length !== expectedLength) {
+    throw new FormatError("HEX_LENGTH", `十六进制出处须为 ${expectedLength} 字节`);
+  }
+  return bytes;
+}
+
 export function concatenate(parts: readonly Uint8Array[]): Uint8Array {
   const result = new Uint8Array(parts.reduce((total, item) => total + item.length, 0));
   let position = 0;

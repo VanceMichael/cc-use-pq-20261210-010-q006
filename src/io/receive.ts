@@ -29,6 +29,9 @@ export async function comparisonInput(file: string): Promise<ComparisonInput> {
       totalDiagnostics++;
       continue;
     }
+    if (event.kind !== "closed") {
+      continue;
+    }
     tickets += event.bill.tickets.length;
     if (closed.length >= MAX_COMPARISON_SHIFTS || tickets > MAX_COMPARISON_TICKETS) {
       throw new FormatError("COMPARE_LIMIT", "对读文件包含的封册记录超出上限");

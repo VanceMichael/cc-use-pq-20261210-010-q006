@@ -1,7 +1,7 @@
 import { FormatError, Reader, Writer } from "../wire/bytes.js";
 import { codes, encodeFrame, type Frame } from "../wire/frame.js";
 import { MAX_PLAIN_BYTES } from "../wire/packing.js";
-import { checkIdentity, checkDetails, checkShift, knownOperation, operationNumber, type JobDetails, type Record } from "./model.js";
+import { checkIdentity, checkDetails, checkShift, checkLate, knownOperation, operationNumber, type JobDetails, type LateCorrection, type Record } from "./model.js";
 
 const COMMON_TEXT = 80;
 const NOTE_TEXT = 180;
@@ -80,6 +80,22 @@ export function decodeRecord(frame: Frame): Record {
       record = { kind: "void", ticket: readIdentity(reader, "作业编号"),
         previousSequence: reader.u32(), reason: reader.text(COMMON_TEXT) };
       break;
+    case codes.late: {
+      const correctionId = readIdentity(reader, "更正凭证编号");
+      const originMachine = reader.u32();
+      const originProof = reader.raw(32);
+      const originStation = readIdentity(reader, "原册服务站编号");
+      const originDay = reader.u32();
+      const originTicket = readIdentity(reader, "原作业编号");
+      const originSequence = reader.u32();
+      const registeredDay = reader.u32();
+      const reason = reader.text(COMMON_TEXT);
+      const previousSequence = reader.u32();
+      const details = readDetails(reader, revision);
+      record = checkLate({ kind: "late", correctionId, originMachine, originProof, originStation,
+        originDay, originTicket, originSequence, registeredDay, reason, previousSequence, ...details });
+      break;
+    }
     case codes.seal:
       record = { kind: "seal", count: reader.u32(), proof: reader.raw(32) };
       break;
@@ -117,6 +133,20 @@ export function encodeRecord(value: Record, revision: 1 | 2): { kind: number; by
       writeIdentity(writer, value.ticket, "作业编号");
       writer.u32(value.previousSequence);
       writer.text(value.reason, COMMON_TEXT);
+      break;
+    case "late":
+      checkLate(value);
+      writeIdentity(writer, value.correctionId, "更正凭证编号");
+      writer.u32(value.originMachine);
+      writer.raw(value.originProof);
+      writeIdentity(writer, value.originStation, "原册服务站编号");
+      writer.u32(value.originDay);
+      writeIdentity(writer, value.originTicket, "原作业编号");
+      writer.u32(value.originSequence);
+      writer.u32(value.registeredDay);
+      writer.text(value.reason, COMMON_TEXT);
+      writer.u32(value.previousSequence);
+      writeDetails(writer, value, revision);
       break;
     case "seal":
       if (value.proof.length !== 32) {

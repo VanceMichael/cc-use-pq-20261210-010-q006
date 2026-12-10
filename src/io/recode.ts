@@ -29,7 +29,9 @@ class Converter {
       if (event.kind === "notice") {
         throw new FormatError("RECODE_SOURCE", "来件未通过核对：" + event.code);
       }
-      this.result.sourceBooks++;
+      if (event.kind === "closed") {
+        this.result.sourceBooks++;
+      }
     }
     for (const event of this.decoded.push(bytes)) {
       yield this.frame(event);

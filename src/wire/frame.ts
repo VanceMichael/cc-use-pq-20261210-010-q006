@@ -12,6 +12,7 @@ export const codes = {
   correction: 3,
   void: 4,
   seal: 5,
+  late: 6,
 } as const;
 
 export interface Header {

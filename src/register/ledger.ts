@@ -68,6 +68,7 @@ export class WorkRegister {
     return {
       station: this.shift.station,
       day: this.shift.day,
+      tariff: this.shift.tariff,
       operator: this.shift.operator,
       totalCents: active.reduce((sum, entry) => sum + entry.value.feeCents, 0),
       activeTickets: active.length,

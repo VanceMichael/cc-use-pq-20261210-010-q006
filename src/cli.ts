@@ -10,6 +10,9 @@ import { compareArchives } from "./report/reconcile.js";
 import { originRows } from "./report/memo.js";
 import { checkIdentity, checkShift } from "./records/model.js";
 import { recode } from "./io/recode.js";
+import { processCrossFile } from "./cross/processor.js";
+import { issueCrossPeriodFile, readCrossSpec } from "./cross/issue.js";
+import { runCrossAcceptance } from "./demo/crossScenario.js";
 
 const help = [
   "丘作凭证流",
@@ -18,7 +21,10 @@ const help = [
   "node dist/cli.js compare <来件甲> <来件乙>  并列核对两份已封作业册",
   "node dist/cli.js trace <文件> <站点> <地块> [作业日]  查找入账凭证的位置",
   "node dist/cli.js recode <来件> <新文件> <1|2>  无损转写凭证",
-  "node dist/cli.js demo            展示跨站点凭证核对结果",
+  "node dist/cli.js cross-issue <旧册> <更正单.json> <新册>  依已封旧册签发写入下一期册的晚到更正",
+  "node dist/cli.js cross <本期册> <旧册1> [旧册2...]  办理跨期更正并只计实际差额",
+  "node dist/cli.js cross-demo       两台机具同名作业的跨期更正验收",
+  "node dist/cli.js demo            展示跨站点凭证核对结果（含跨期更正验收）",
 ].join("\n");
 
 async function output(record: unknown): Promise<void> {
@@ -44,7 +50,8 @@ async function audit(input: string): Promise<number> {
   }
   await report(reader.finish());
   const snapshot = totals.snapshot();
-  await output({ kind: "totals", ...snapshot, peakBufferedBytes: reader.decoder.peakPending });
+  await output({ kind: "totals", ...snapshot, peakBufferedBytes: reader.decoder.peakPending,
+    cross: reader.cross.summary() });
   return snapshot.warnings ? 2 : 0;
 }
 
@@ -75,6 +82,9 @@ async function trace(file: string, station: string, plot: string, dayText?: stri
       warnings++;
       continue;
     }
+    if (event.kind !== "closed") {
+      continue;
+    }
     for (const row of originRows({ station, plot, day }, event)) {
       await output({ kind: "origin", ...row });
       count++;
@@ -82,6 +92,31 @@ async function trace(file: string, station: string, plot: string, dayText?: stri
   }
   await output({ kind: "trace-totals", count, warnings });
   return warnings ? 2 : count ? 0 : 3;
+}
+
+async function crossCommand(newPath: string, oldPaths: string[]): Promise<number> {
+  const report = await processCrossFile(newPath, oldPaths);
+  for (const decision of report.decisions) {
+    await output(decision);
+  }
+  await output({
+    kind: "cross-totals",
+    ...report.summary,
+    books: report.books.map(book => ({ machine: book.machine, proof: book.proof,
+      entries: book.entries, billTotalCents: book.bill.totalCents })),
+    notices: report.notices.map(notice => ({ code: notice.code, detail: notice.detail,
+      machine: notice.machine, sequence: notice.sequence })),
+    originNotices: report.originNotices.map(notice => ({ code: notice.code, detail: notice.detail })),
+  });
+  return report.summary.rejected > 0 || report.notices.length > 0 ? 2 : 0;
+}
+
+async function crossIssueCommand(oldPath: string, specPath: string, newPath: string): Promise<number> {
+  const spec = await readCrossSpec(specPath);
+  const result = await issueCrossPeriodFile([oldPath], spec, newPath);
+  const { bytes: _bytes, ...summary } = result;
+  await output({ kind: "cross-issued", ...summary });
+  return 0;
 }
 
 async function main(argv: string[]): Promise<number> {
@@ -97,7 +132,7 @@ async function main(argv: string[]): Promise<number> {
         result.totals.stations.find(row => row.station === "WEST")?.cents !== 0) {
       throw new Error("作业册结果未达到合成案例的核对目标");
     }
-    await output(result);
+    await output({ ...result, cross: await runCrossAcceptance() });
     return 0;
   }
   if (action === "sample" && path && argv.length === 2) {
@@ -117,6 +152,22 @@ async function main(argv: string[]): Promise<number> {
     const result = await recode(path, argv[2], argv[3] === "1" ? 1 : 2);
     await output({ kind: "recoded", ...result });
     return 0;
+  }
+  if (action === "cross-demo" || action === "cross-acceptance") {
+    if (argv.length !== 1) {
+      process.stderr.write(help + "\n");
+      return 64;
+    }
+    await output(await runCrossAcceptance());
+    return 0;
+  }
+  if ((action === "cross-issue" || action === "issue-cross" || action === "late-issue" ||
+      action === "cross-period-issue") && path && argv[2] && argv[3] && argv.length === 4) {
+    return crossIssueCommand(path, argv[2], argv[3]);
+  }
+  if ((action === "cross" || action === "cross-audit" || action === "cross-process" ||
+      action === "cross-period" || action === "late") && path && argv.length >= 3) {
+    return crossCommand(path, argv.slice(2));
   }
   process.stderr.write(help + "\n");
   return 64;

@@ -2,7 +2,7 @@
 
 把同一地区多台农机导出的作业凭证交给对账员。每台设备的作业册从起始凭证开始，后面可以混排登记、更正、撤销及附加材料，最后用封册证明确认字节内容、顺序和凭证数。设备号相同的未封作业册只允许一个。地块与工种留在原始凭证中，费用按本册费率换算到分。设备串号、站点与凭证位置可回查。示例是离线合成数据。
 
-环境预装 Node.js 及锁定的包。在项目根目录执行 npm run build 或 npm test。npm run acceptance 运行小型跨站点样例，同时核对费用和撤销状态。可执行命令包括 sample、audit、compare、trace、recode。各命令的参数见 node dist/cli.js --help。
+环境预装 Node.js 及锁定的包。在项目根目录执行 npm run build 或 npm test。npm run acceptance 运行小型跨站点样例，同时核对费用和撤销状态；npm run cross-acceptance 运行两台机具同名作业的跨期更正验收。可执行命令包括 sample、audit、compare、trace、recode、cross-issue、cross、cross-demo。各命令的参数见 node dist/cli.js --help。
 
 
 格式
@@ -12,3 +12,13 @@
 旧版正文原样存放。新版可以使用压缩片段：控制位最高位为 0 时跟 1 至 128 个原始字节，为 1 时跟 1 个字节并重复 3 至 130 次。解码结果须与声明的长度相等，展开不得超过 8192 字节。文本字段以 1 字节的 UTF-8 字节数开头，内容须非空、规范化，且无控制字符。
 
 每册凭证顺序从 1 开始。封册证明确认此前每张凭证的版本、类别、设备号、序号和解码正文，压缩方式的不同不会改变同版本凭证的摘要。确诊的损伤只影响所属设备的当前册，找不到来源的区间单独报告。账单只接受已验证封册。可选凭证计入封册但不计费。转写把有效凭证写为目标版本，无法无损转写时命令失败。
+
+跨期晚到更正
+
+上周册周五已封册、已确认付款后不得改写；周末复测的更正只能写入后一期作业册。新类别 late（类别号 6）是一张独立凭证，正文依次为：本期更正凭证号（24 字节文本）、原册机具号 u32、原册封册证明 32 字节（旧账哈希）、原册站点（24 字节文本）、原作业日 u32、原作业票号（24 字节文本）、原有效凭证序号 u32、本期登记日 u32、更正原因（80 字节文本）、本期前序更正序号 u32（首张为 0），随后是与 job/correction 相同的地块、工种、面积、分钟、费额和版本二备注字段。它只引用有限出处，不复制原作业字节；单条凭证长度只随本次字段增长。
+
+签发入口：node dist/cli.js cross-issue <旧册.workpack> <更正单.json> <新册.workpack>。旧册文件可含多台机具的已封册；更正单为 {"day":本期开册日,"operator":"...","tariff":可选,"revision":2,"corrections":[{machine,originProof:旧册封册哈希hex,correctionId,ticket,registeredDay,reason,plot,operation,areaMilli,minutes,feeCents?}]}。费额省略时按原册费率与面积换算，给出则必须一致。签发时即按收件规则校验：原册必须存在且引用指向当前有效凭证，地块工种不变，本期连续更正的前序序号自动链接。
+
+收件入口：node dist/cli.js cross <本期册.workpack> <旧册1.workpack> [旧册2...]。逐张输出 cross-decision（accepted/pending/rejected/duplicate），最后输出 cross-totals：按原作业链只取最近一次有效更正相对原已付费额的净差额，addCents 为追加合计、deductCents 为扣减合计、netCents 为净额。任何 rejected 都会在办理当时产生同代码诊断并使本期册封册不被接受，命令退出码为 2；pending（CROSS_SOURCE_MISSING，原册原件未随件提供）登记为待核且不影响封册。其余原因码：CROSS_REF_SUPERSEDED（引用的旧序号已被原册后续更正取代并指明当前序号）、CROSS_ORIGIN_TICKET/CROSS_REF_UNCONFIRMED/CROSS_ORIGIN_ATTRIBUTE（引用无法确认或归属不一致）、CROSS_MACHINE_MISMATCH（同名票被装到另一台机具）、CROSS_CHAIN_STALE（新期多次连续更正引用了过时链头）、CROSS_DUPLICATE（同一 correctionId 同内容重复来件，不重复计差）、CROSS_ID_CONFLICT（同一更正号内容冲突）。
+
+验收入口：node dist/cli.js cross-demo（或 npm run cross-acceptance）用机具 9/EAST 与机具 16/WEST 的同名票 T-21 走通签发、两台分别计差（扣减 255 分、追加 360 分、净额 +105）、重复投递、过期旧引用、待核、票号缺失、新期断链和串终端等情形；node dist/cli.js demo 的输出末尾也附带同一验收报告。旧册文件、旧封册哈希、trace 地址与财会已付金额保持不变并可随时用 audit/trace 回查。
